@@ -89,6 +89,7 @@ import React, {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
 import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
@@ -214,6 +215,10 @@ import { IssueLinkPreview, IssueLinkPreviewFallback } from "./issue/IssueLinkPre
 import { MarkdownCodeBlock, SuspenseShikiCodeBlock } from "./chat/MarkdownCodeBlock";
 import { createMarkdownRenderer } from "./chat/markdownRenderer";
 import type { MarkdownExtensions, WordsHastOptions } from "../markdown/wordsHast";
+import {
+  isMarkdownFallbackReady,
+  subscribeMarkdownFallback,
+} from "../markdown/wordsHast";
 import {
   type MarkdownIslandOptions,
   renderHastWithIslands,
@@ -2253,6 +2258,7 @@ const MarkdownSource = memo(function MarkdownSource({
   /** The text will not change again; streamed text would only fill the cache with prefixes. */
   cache: boolean;
 }) {
+  useSyncExternalStore(subscribeMarkdownFallback, isMarkdownFallbackReady);
   const render = markdownRenderer(markdown);
   const entry = render.parse(text);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Caching during render would make React Compiler rebuild the element when `cache` flips.

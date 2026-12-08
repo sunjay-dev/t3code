@@ -105,10 +105,45 @@ type RenderOptions = Omit<WordsRenderOptions, "frontmatter">;
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
 
-// Browsers can disable WebAssembly (JIT off by policy, CSP); renderToHtml then falls back below.
+type FallbackModule = typeof import("./markdownFallback");
+
+let wordsAvailable = false;
+let fallbackModule: FallbackModule | null = null;
+let fallbackLoad: Promise<FallbackModule> | null = null;
+const fallbackListeners = new Set<() => void>();
+
+/** Loads the JS Markdown fallback when WebAssembly is unavailable, notifying subscribers once ready. */
+export function loadMarkdownFallback(): Promise<FallbackModule> {
+  if (fallbackModule) return Promise.resolve(fallbackModule);
+  if (!fallbackLoad) {
+    fallbackLoad = import("./markdownFallback").then((loaded) => {
+      fallbackModule = loaded;
+      for (const listener of fallbackListeners) listener();
+      return loaded;
+    });
+  }
+  return fallbackLoad;
+}
+
+export function isMarkdownFallbackReady(): boolean {
+  return wordsAvailable || fallbackModule !== null;
+}
+
+export function subscribeMarkdownFallback(listener: () => void): () => void {
+  if (wordsAvailable || fallbackModule !== null) return () => {};
+  fallbackListeners.add(listener);
+  return () => {
+    fallbackListeners.delete(listener);
+  };
+}
+
+// Browsers can disable WebAssembly (JIT off by policy, CSP); fall back to the JS pipeline below.
 try {
   initWords(new WebAssembly.Module(wordsWasm));
-} catch {}
+  wordsAvailable = true;
+} catch {
+  void loadMarkdownFallback();
+}
 
 function renderToHtml(markdown: string, options: RenderOptions): Uint8Array {
   try {
@@ -1365,8 +1400,24 @@ function applyFootnoteMode(hast: Root, mode: NonNullable<MarkdownExtensions["foo
   hast.children = kept;
 }
 
+function finalizeHast(hast: Root, extensions: MarkdownExtensions): Root {
+  if (extensions.footnotes) applyFootnoteMode(hast, extensions.footnotes);
+  if (extensions.inert) makeInert(hast);
+  if (extensions.preview) return flattenPreview(hast, extensions.preview);
+  addHeadingIds(hast);
+  addTextDirection(hast as never);
+  groupChipPunctuation(hast as never);
+  return hast;
+}
+
 /** ChatMarkdown's sanitized hast for `text`, rendered by Words. */
 export function wordsHast(text: string, options: WordsHastOptions): Root {
+  if (!wordsAvailable) {
+    if (fallbackModule) {
+      return finalizeHast(fallbackModule.fallbackWordsHast(text, options), options.extensions);
+    }
+    void loadMarkdownFallback();
+  }
   const { extensions } = options;
   const mathEnabled = options.math && !extensions.userMessage;
   const renderOptions: RenderOptions = {
@@ -1421,13 +1472,7 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
     restorePositions({ type: "root", children: [...walk.math.values()] }, insights.toOriginal);
   }
   if (walk.math.size > 0) restoreMath(hast, walk.math);
-  if (extensions.footnotes) applyFootnoteMode(hast, extensions.footnotes);
-  if (extensions.inert) makeInert(hast);
-  if (extensions.preview) return flattenPreview(hast, extensions.preview);
-  addHeadingIds(hast);
-  addTextDirection(hast as never);
-  groupChipPunctuation(hast as never);
-  return hast;
+  return finalizeHast(hast, extensions);
 }
 
 export interface CodexDirectiveSource {
@@ -1513,6 +1558,12 @@ export function markdownTree(
   markdown: string,
   options: { skipHtml?: boolean; escapeHtml?: boolean; singleTilde?: boolean; math?: boolean } = {},
 ): Root {
+  if (!wordsAvailable) {
+    if (fallbackModule) {
+      return fallbackModule.fallbackMarkdownTree(markdown, options);
+    }
+    void loadMarkdownFallback();
+  }
   return parse(markdown, {
     windowsPaths: true,
     autolinkBoundaries: true,

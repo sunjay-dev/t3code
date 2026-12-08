@@ -4,7 +4,12 @@ import { urlAttributes } from "html-url-attributes";
 import type { ReactElement } from "react";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 
-import { wordsHast, type WordsHastOptions } from "../../markdown/wordsHast";
+import {
+  isMarkdownFallbackReady,
+  subscribeMarkdownFallback,
+  wordsHast,
+  type WordsHastOptions,
+} from "../../markdown/wordsHast";
 import { rehypeSpeechOffsets } from "../../speech/rehypeSpeechOffsets";
 
 export type MarkdownUrlTransform = (url: string, key: string, node: Element) => string;
@@ -27,6 +32,11 @@ const rendered = new Map<string, Rendered>();
 let cachedChars = 0;
 let nextRendererId = 0;
 const addSpeechOffsets = rehypeSpeechOffsets();
+
+subscribeMarkdownFallback(() => {
+  rendered.clear();
+  cachedChars = 0;
+});
 
 // A short block still holds a whole element tree.
 const ENTRY_OVERHEAD_CHARS = 200;
@@ -98,6 +108,7 @@ export function createMarkdownRenderer({
         passNode: true,
       })),
     remember(text: string, entry: Rendered) {
+      if (!isMarkdownFallbackReady()) return;
       const key = keyPrefix + text;
       if (!rendered.has(key)) remember(key, entry);
     },

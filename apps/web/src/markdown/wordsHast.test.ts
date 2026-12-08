@@ -1,6 +1,6 @@
 import type { Element, Root } from "hast";
 import { toHtml } from "hast-util-to-html";
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   escapeAsterisksOutsideMath,
   markdownReferenceDefinitions,
@@ -361,5 +361,33 @@ describe("chunked footnote references", () => {
       labels.get(m[1]),
     );
     expect(splitMarkdown(text).footnotes?.chunkRefs.flat()).toEqual(rendered);
+  });
+});
+
+describe("wordsHast without WebAssembly", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  it("renders markdown via the JS fallback when WebAssembly is disabled", async () => {
+    vi.resetModules();
+    vi.stubGlobal("WebAssembly", undefined);
+    const mod = await import("./wordsHast");
+    await mod.loadMarkdownFallback();
+
+    const html = toHtml(
+      mod.wordsHast("# Heading\n\n**bold** and `code`\n\n- item 1\n- item 2", ASSISTANT),
+    );
+    expect(html).toContain('<h1 id="heading" dir="ltr">Heading</h1>');
+    expect(html).toContain('<strong dir="ltr">bold</strong>');
+    expect(html).toContain('<code data-inline-code="" dir="ltr">code</code>');
+    expect(html).toContain("<li>item 1</li>");
+
+    const escaped = toHtml(mod.wordsHast("<div>raw</div>", { ...ASSISTANT, escapeHtml: true }));
+    expect(escaped).toContain("&lt;div>raw&lt;/div>");
+
+    const treeHtml = toHtml(mod.markdownTree("**tree**"));
+    expect(treeHtml).toContain("<strong>tree</strong>");
   });
 });
